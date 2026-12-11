@@ -51,7 +51,7 @@ STARTDASH株式会社が2026年4月14日に公表し、同年8月31日まで更�
 - **OS / シェル**：macOS / Linux（Windows の場合は WSL2）
 - **Docker / Docker Compose v2**：Docker Engine 28.0.0 以降を推奨（`docker version --format '{{.Server.Version}}'` で確認）
 - **コマンド**：`curl`、`bash`、`python3`
-- **ポート変更**：環境変数 `LAB_PORT`（既定 `21940`）と `LAB_CONSOLE_PORT`（既定 `21941`、`main` のみ）で変更できます（`.env` ではなくシェル環境変数で Compose とスクリプトの双方に渡してください）。
+- **ポート変更**：環境変数 `LAB_PORT`（既定 `21940`）と `LAB_CONSOLE_PORT`（既定 `21941`）で変更できます（`.env` ではなくシェル環境変数で Compose とスクリプトの双方に渡してください）。`LAB_CONSOLE_PORT` は `main` では内部ログ閲覧画面の直通ポート、`solution` では「このポートから内部ログ閲覧画面に届かないこと」を `verify_fixed.sh` が確かめるときの宛先として使います。
 
 ## 演習の手順
 
@@ -69,7 +69,7 @@ docker compose up -d --build
 1. **ログの中身（層1・教材として足す対策）**：`app/main.py` の `/api/login` が `request_logs` に書く内容から、パスワードを除く（`[REDACTED]` 等に置き換える）。ログインIDはマスクして残す（例：`t***@example.invalid`、`***-****-0022`）。JSON でない本文もそのまま書かない。初期データ（`db/init.sql` の `request_logs`）に残っている平文パスワードも消す。ログイン失敗を含め、イベント自体の記録（パス・ステータス）は残すこと。
 2. **認可（層2）**：`app/console.py` の `/console/logs` と `/console/logs/export` で、`Authorization: Bearer <token>` から `console_staff` を引き、トークンが無い・不正なら `401`、役割が `log_reader` でない、または `is_active = FALSE` なら `403` で拒否する（既定で拒否）。`tok_ops_reader` だけが閲覧・一括出力できること。
 3. **露出・ネットワーク（層3）**：`gateway/nginx.conf` から `/console/` の転送を外し（公開の入口からは `404` などで拒否）、`docker-compose.yml` の直通ポート `21941` を閉じる。内部ログ閲覧画面は公開の入口からも利用者向けアプリからも届かない内部ネットワークに置く。
-4. **操作記録・監視（層4）**：内部ログ閲覧画面へのすべてのアクセス（許可・拒否の両方）を `console_access_audit` に記録する（`actor_staff_id`、`action`、`decision`、`returned_rows`、`bulk_alert`）。ログ本文・トークン・パスワードは記録しない。一定件数以上の取り出しには `bulk_alert = TRUE` を立てる。
+4. **操作記録・監視（層4）**：ログの閲覧（`/console/logs`）と一括出力（`/console/logs/export`）へのすべてのアクセス（許可・拒否の両方）を、1リクエスト1行で `console_access_audit` に記録する（`actor_staff_id`、`action`、`decision`、`returned_rows`、`bulk_alert`）。ログ本文・トークン・パスワードは記録しない。一定件数（例：5件）以上の取り出しと、全件の一括出力には `bulk_alert = TRUE` を立てる。
 
 ### 3. 停止・ブランチ切り替え・答え合わせ
 
@@ -83,11 +83,22 @@ docker compose up -d --build
 docker compose down -v
 ```
 
+`verify_fixed.sh` は **`solution` の実装に合わせた完全一致の検証**です（エラー本文、`decision` の文字列、`staff_id`、マスクの形式、`variant` まで照合します）。自分で書いた修正に当てると、目的を満たしていても文字列の違いだけで失敗することがあります。自分の修正は、`main` の `reproduce.sh` がどの層でも再現できなくなること、そして上の「4つの層を修正する」の各要件（パスワードがDB・コンテナログに残らない／未認証・不正は401、権限外・無効化は403／公開の入口・直通ポート・利用者向けアプリから届かない／許可と拒否が1対1で記録される）を満たすことで確かめてください。
+
 `solution` では内部ログ閲覧画面にホストから直接は届きません。運用担当者の操作は、社内ネットワークや VPN に見立てた `docker compose exec` で行います。
 
 ```bash
 docker compose exec console python3 -c "import urllib.request as u; r=u.Request('http://127.0.0.1:8000/console/logs?limit=3', headers={'Authorization': 'Bearer tok_ops_reader'}); print(u.urlopen(r).read().decode())"
 ```
+
+### 4. この教材で扱わない範囲（限界）
+
+`solution` は4つの層の代表的な修正例であり、次の対策は含みません。実運用では別途検討してください。
+
+- **ログの保持期限**：`request_logs` の古い行を消す仕組み（保存期間を必要な長さにとどめる運用）は実装していません。
+- **操作記録の改ざん検知**：`console_access_audit` は内部ログ閲覧画面のDBロールから削除・更新できない（追記のみ）権限にしていますが、この権限は `main` と同じで、修正で足したものではありません。同じロールが偽の行を追記することは防げず、署名やハッシュの連鎖による改ざん検知、別の保管先への転送もしていません。
+- **認証の強さ**：固定トークン（SHA-256 で照合）だけで、多要素認証・トークンの期限・失効の運用はありません。
+- **死活確認**：`/console/ready` は監視用の死活確認として認証なしで応答し、操作記録の対象外です（`solution` ではログの件数などの中身は返しません）。
 
 ## 関連リンク（Jusnity）
 
