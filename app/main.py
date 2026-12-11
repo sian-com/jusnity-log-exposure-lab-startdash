@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 from typing import Optional
 
 import psycopg
@@ -16,7 +17,7 @@ from psycopg.rows import dict_row
 
 DATABASE_URL = os.environ["DATABASE_URL"]
 SERVICE_ID = "jusnity-logdesk-lab"
-VARIANT = "vulnerable-main"
+VARIANT = "hardened-solution"
 
 app = FastAPI(title="Demo Match App (lab)", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -29,9 +30,40 @@ def client_ip(request: Request) -> str:
     return request.headers.get("x-real-ip") or (request.client.host if request.client else "")
 
 
+def mask_login_id(login_id: str) -> str:
+    """ログイン ID は誰の操作かを追える程度に残し、全体は書かない。"""
+    if "@" in login_id:
+        local, _, domain = login_id.rpartition("@")
+        return (local[:1] or "*") + "***@" + domain[:100]
+    digits = re.sub(r"\D", "", login_id)
+    if len(digits) >= 8:
+        return "***-****-" + digits[-4:]
+    return "***"
+
+
+def sanitize_body(raw_body: str) -> str:
+    """ログに書く本文を作る。許可した項目だけを残し、パスワードは値を書かない（OWASP Logging Cheat Sheet）。"""
+    if not raw_body:
+        return ""
+    try:
+        payload = json.loads(raw_body)
+    except ValueError:
+        payload = None
+    if not isinstance(payload, dict):
+        return json.dumps({"body": "[UNPARSEABLE_REDACTED]"}, ensure_ascii=False)
+    safe = {}
+    if "login_id" in payload:
+        safe["login_id"] = mask_login_id(str(payload.get("login_id", "")))
+    if "password" in payload:
+        safe["password"] = "[REDACTED]"
+    dropped = len([k for k in payload if k not in ("login_id", "password")])
+    if dropped:
+        safe["dropped_fields"] = dropped
+    return json.dumps(safe, ensure_ascii=False)
+
+
 def write_request_log(conn: psycopg.Connection, request: Request, status_code: int, raw_body: str) -> None:
-    # 障害調査のため、受け取ったリクエスト本文を「そのまま」記録している。
-    # ログイン ID やパスワードもそのままログに残る（教材用の脆弱な実装）。
+    # 修正版：本文はそのまま書かず、マスク・除外した形だけを記録する。イベント（パス・ステータス）自体は残す。
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -43,7 +75,7 @@ def write_request_log(conn: psycopg.Connection, request: Request, status_code: i
                 request.url.path,
                 status_code,
                 client_ip(request),
-                raw_body,
+                sanitize_body(raw_body),
                 request.headers.get("user-agent", "")[:200],
             ),
         )

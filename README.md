@@ -16,8 +16,8 @@ STARTDASH株式会社が2026年4月14日に公表し、同年8月31日まで更�
 
 | ブランチ | 中身 | 用途 |
 |---|---|---|
-| `main`（現在） | **脆弱な構成のみ** ＋ `scripts/reproduce.sh` | 問題の再現と、人またはAIエージェントによる多層修正の練習（解答なし） |
-| `solution` | **4層の修正済み構成** ＋ `scripts/verify_fixed.sh` | 修正後の答え合わせ用（`git checkout solution` で確認） |
+| `main` | **脆弱な構成のみ** ＋ `scripts/reproduce.sh` | 問題の再現と、人またはAIエージェントによる多層修正の練習（解答なし） |
+| `solution`（現在） | **4層の修正済み構成** ＋ `scripts/verify_fixed.sh` | 修正後の答え合わせ用（`git checkout solution` で確認） |
 
 ## 構成図（`main` ブランチ）
 
@@ -32,6 +32,20 @@ STARTDASH株式会社が2026年4月14日に公表し、同年8月31日まで更�
                  │  認証・権限・無効化アカウントの確認なし／操作記録なし
                  ▼
            [db: PostgreSQL]  request_logs（パスワード入り） / console_staff / console_access_audit（空のまま）
+```
+
+## 構成図（`solution` ブランチ）
+
+```text
+[ブラウザ]
+   └─▶ [gateway: nginx 127.0.0.1:21940] ── frontend ──▶ [app: ログインAPI（非root）]
+            │ /console* は 404（転送先も定義しない）          │ パスワードは [REDACTED]、ログインIDはマスクして記録
+            │                                                 ▼ app_data（internal）
+            ×（届かない）                              [db: PostgreSQL]
+                                                              ▲ ops_internal（internal）
+   [運用担当者：docker compose exec（社内網/VPN に見立てる）] ─▶ [console: 内部ログ閲覧画面（非root・ホスト公開なし）]
+            有効な log_reader のトークンだけ 200／他は 401・403、全アクセスを console_access_audit へ記録、
+            5件以上の取り出しは bulk_alert = TRUE とサービスログへ警告
 ```
 
 ## 公式発表の事実と教材用に創作した実装の境界

@@ -36,14 +36,14 @@ CREATE TABLE request_logs (
 );
 
 -- 演習開始前から溜まっているログ（架空。IP は文書用アドレス 198.51.100.0/24）
--- 2件目と6件目はログインに失敗した入力。打ち間違いのパスワードも本物に近い値としてそのまま残っている。
+-- 修正版：パスワードは [REDACTED] に置き換え、ログイン ID はマスクして保存する（過去分も同じ形に洗い替え済み）。
 INSERT INTO request_logs (logged_at, method, path, status_code, client_ip, request_body, user_agent) VALUES
-    ('2026-03-25 09:12:03+09', 'POST', '/api/login', 200, '198.51.100.10', '{"login_id": "taro.yamada@example.invalid", "password": "Demo-Taro-Pass-11"}', 'lab-mobile/1.0 (demo)'),
-    ('2026-03-27 21:40:51+09', 'POST', '/api/login', 401, '198.51.100.11', '{"login_id": "090-0000-0022", "password": "Demo-Hanako-Pass-2"}', 'lab-mobile/1.0 (demo)'),
-    ('2026-03-27 21:41:09+09', 'POST', '/api/login', 200, '198.51.100.11', '{"login_id": "090-0000-0022", "password": "Demo-Hanako-Pass-22"}', 'lab-mobile/1.0 (demo)'),
-    ('2026-03-30 12:05:44+09', 'POST', '/api/login', 200, '198.51.100.12', '{"login_id": "ichiro.suzuki@example.invalid", "password": "Demo-Ichiro-Pass-33"}', 'lab-web/1.0 (demo)'),
+    ('2026-03-25 09:12:03+09', 'POST', '/api/login', 200, '198.51.100.10', '{"login_id": "t***@example.invalid", "password": "[REDACTED]"}', 'lab-mobile/1.0 (demo)'),
+    ('2026-03-27 21:40:51+09', 'POST', '/api/login', 401, '198.51.100.11', '{"login_id": "***-****-0022", "password": "[REDACTED]"}', 'lab-mobile/1.0 (demo)'),
+    ('2026-03-27 21:41:09+09', 'POST', '/api/login', 200, '198.51.100.11', '{"login_id": "***-****-0022", "password": "[REDACTED]"}', 'lab-mobile/1.0 (demo)'),
+    ('2026-03-30 12:05:44+09', 'POST', '/api/login', 200, '198.51.100.12', '{"login_id": "i***@example.invalid", "password": "[REDACTED]"}', 'lab-web/1.0 (demo)'),
     ('2026-03-31 08:30:00+09', 'GET',  '/api/notices', 200, '198.51.100.12', '', 'lab-web/1.0 (demo)'),
-    ('2026-04-01 07:58:16+09', 'POST', '/api/login', 401, '198.51.100.10', '{"login_id": "taro.yamada@example.invalid", "password": "Demo-Taro-Pass-l1"}', 'lab-mobile/1.0 (demo)');
+    ('2026-04-01 07:58:16+09', 'POST', '/api/login', 401, '198.51.100.10', '{"login_id": "t***@example.invalid", "password": "[REDACTED]"}', 'lab-mobile/1.0 (demo)');
 
 -- 内部ログ閲覧画面の運用担当者（トークンは SHA-256 で保存）
 --   tok_ops_reader  : ログ閲覧の担当（log_reader）
