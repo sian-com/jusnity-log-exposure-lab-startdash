@@ -7,8 +7,11 @@ services:
       POSTGRES_DB: lab_logdesk
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: demo_pg_root_pass_change_me
+    # 接続元をロールごとに限定する pg_hba.conf を使う（app から lab_console の資格情報で入る横移動を防ぐ）
+    command: ["postgres", "-c", "hba_file=/etc/postgresql/pg_hba.conf"]
     volumes:
       - ./db/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+      - ./db/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
     networks:
       - app_data
       - ops_internal
@@ -59,9 +62,16 @@ services:
     networks:
       - frontend
 
+# app_data と ops_internal は db/pg_hba.conf で接続元を判定するためサブネットを固定する
 networks:
   frontend:
   app_data:
     internal: true
+    ipam:
+      config:
+        - subnet: 10.213.38.0/28
   ops_internal:
     internal: true
+    ipam:
+      config:
+        - subnet: 10.213.38.16/28

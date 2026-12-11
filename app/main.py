@@ -30,14 +30,20 @@ def client_ip(request: Request) -> str:
     return request.headers.get("x-real-ip") or (request.client.host if request.client else "")
 
 
+# 形式に合うときだけ一部を残す。パスワードを ID 欄に打ち間違えた場合などは "***" だけにする。
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]{1,64}@((?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24})")
+PHONE_RE = re.compile(r"0\d{1,4}-?\d{1,4}-?(\d{4})")
+
+
 def mask_login_id(login_id: str) -> str:
     """ログイン ID は誰の操作かを追える程度に残し、全体は書かない。"""
-    if "@" in login_id:
-        local, _, domain = login_id.rpartition("@")
-        return (local[:1] or "*") + "***@" + domain[:100]
-    digits = re.sub(r"\D", "", login_id)
-    if len(digits) >= 8:
-        return "***-****-" + digits[-4:]
+    login_id = login_id.strip()
+    m = EMAIL_RE.fullmatch(login_id)
+    if m and len(login_id) <= 254:
+        return login_id[:1] + "***@" + m.group(1)
+    m = PHONE_RE.fullmatch(login_id)
+    if m and len(re.sub(r"\D", "", login_id)) in (10, 11):
+        return "***-****-" + m.group(1)
     return "***"
 
 

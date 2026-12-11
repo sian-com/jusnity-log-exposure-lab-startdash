@@ -41,12 +41,15 @@ STARTDASH株式会社が2026年4月14日に公表し、同年8月31日まで更�
    └─▶ [gateway: nginx 127.0.0.1:21940] ── frontend ──▶ [app: ログインAPI（非root）]
             │ /console* は 404（転送先も定義しない）          │ パスワードは [REDACTED]、ログインIDはマスクして記録
             │                                                 ▼ app_data（internal）
-            ×（届かない）                              [db: PostgreSQL]
-                                                              ▲ ops_internal（internal）
+            ×（届かない）                              [db: PostgreSQL]  pg_hba で lab_app は app_data から、
+                                                              ▲                 lab_console は ops_internal からだけ接続可
+                                                              │ ops_internal（internal）
    [運用担当者：docker compose exec（社内網/VPN に見立てる）] ─▶ [console: 内部ログ閲覧画面（非root・ホスト公開なし）]
-            有効な log_reader のトークンだけ 200／他は 401・403、全アクセスを console_access_audit へ記録、
+            有効な log_reader のトークンだけ 200／他は 401・403、閲覧・一括出力の全アクセスを console_access_audit へ記録、
             5件以上の取り出しは bulk_alert = TRUE とサービスログへ警告
 ```
+
+`solution` は `db/pg_hba.conf` で DB への接続元を判定するため、内部ネットワークのサブネットを `10.213.38.0/28`（app_data）と `10.213.38.16/28`（ops_internal）に固定しています。手元の別の Docker ネットワークと重なって起動できない場合は、`docker-compose.yml` と `db/pg_hba.conf` の両方を同じ値に書き換えてください。
 
 ## 公式発表の事実と教材用に創作した実装の境界
 

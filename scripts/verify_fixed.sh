@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # solution（4層の修正済み構成）を層ごとに独立に検証する。どの層の修正を1つ戻しても失敗する。
+# solution の実装に合わせた完全一致の検証（エラー本文・decision の文字列・staff_id・マスク形式まで照合）なので、
+# 自分で書いた別の修正に当てると、目的を満たしていても文字列の違いだけで失敗することがある（README 参照）。
 # 127.0.0.1 上の自分のラボにだけ実行すること。
 set -euo pipefail
 
@@ -15,6 +17,13 @@ psql_q() {
   docker compose exec -T db psql -U postgres -d lab_logdesk -v ON_ERROR_STOP=1 -t -A -c "$1"
 }
 
+COMPOSE_PROJECT="$(docker compose config --format json | python3 -c 'import sys,json; print(json.load(sys.stdin)["name"])')"
+# 起動中のサービスのコンテナ ID（Compose のラベルで絞り込む）
+cid_of() {
+  docker container ls -q --no-trunc --filter "status=running" \
+    --filter "label=com.docker.compose.project=${COMPOSE_PROJECT}" --filter "label=com.docker.compose.service=$1"
+}
+
 echo "=== [0] Waiting for service readiness (${BASE_URL}/ready) ==="
 ready_ok=0
 for _ in $(seq 1 40); do
@@ -26,7 +35,12 @@ for _ in $(seq 1 40); do
   sleep 1
 done
 if [[ "$ready_ok" -ne 1 ]]; then
-  echo "ERROR: jusnity-logdesk-lab (hardened-solution) did not become ready on ${BASE_URL} (another service on this port?)" >&2
+  if [[ -z "$(cid_of gateway)" ]]; then
+    echo "ERROR: the gateway (nginx) container is not running. Check its config with: docker compose logs gateway" >&2
+    echo "       (e.g. a proxy_pass to 'console' makes nginx fail to start, because gateway is not on the console's internal network)" >&2
+  else
+    echo "ERROR: jusnity-logdesk-lab (hardened-solution) did not become ready on ${BASE_URL} (another service on this port, or app/db failed: docker compose logs)" >&2
+  fi
   exit 1
 fi
 
@@ -47,8 +61,11 @@ c1="$(post_login application/json '{"login_id": "taro.yamada@example.invalid", "
 c2="$(post_login application/json "{\"login_id\": \"taro.yamada@example.invalid\", \"password\": \"${PROBE_PASS}\"}" "$TMP_DIR/l2.json")"
 c3="$(post_login application/json '{"login_id": "090-0000-0022", "password": "Demo-Hanako-Pass-22"}' "$TMP_DIR/l3.json")"
 c4="$(post_login application/x-www-form-urlencoded "login_id=090-0000-0033&password=${PROBE_PASS}" "$TMP_DIR/l4.json")"
-if [[ "$c1" != "200" || "$c2" != "401" || "$c3" != "200" || "$c4" != "400" ]]; then
-  echo "FAIL: login API status mismatch (expected 200/401/200/400, got ${c1}/${c2}/${c3}/${c4})" >&2
+# パスワードを ID 欄に打ち間違えた入力（数字を多く含む／@ の後ろが本物のドメインの形でない）も、ID の一部として残さない
+c5="$(post_login application/json "{\"login_id\": \"${PROBE_PASS}-20261211\", \"password\": \"x\"}" "$TMP_DIR/l5.json")"
+c6="$(post_login application/json "{\"login_id\": \"taro@${PROBE_PASS}\", \"password\": \"x\"}" "$TMP_DIR/l6.json")"
+if [[ "$c1" != "200" || "$c2" != "401" || "$c3" != "200" || "$c4" != "400" || "$c5" != "401" || "$c6" != "401" ]]; then
+  echo "FAIL: login API status mismatch (expected 200/401/200/400/401/401, got ${c1}/${c2}/${c3}/${c4}/${c5}/${c6})" >&2
   exit 1
 fi
 python3 - "$TMP_DIR/l1.json" "$TMP_DIR/l2.json" "$TMP_DIR/l3.json" <<'PY'
@@ -80,6 +97,8 @@ expected = [
     ("POST", "/api/login", 401, {"login_id": "t***@example.invalid", "password": "[REDACTED]"}),
     ("POST", "/api/login", 200, {"login_id": "***-****-0022", "password": "[REDACTED]"}),
     ("POST", "/api/login", 400, {"body": "[UNPARSEABLE_REDACTED]"}),
+    ("POST", "/api/login", 401, {"login_id": "***", "password": "[REDACTED]"}),
+    ("POST", "/api/login", 401, {"login_id": "***", "password": "[REDACTED]"}),
 ]
 actual = []
 for r in rows:
@@ -100,7 +119,7 @@ for pw in passwords:
 for ident in ("taro.yamada@", "hanako.sato@", "ichiro.suzuki@", "090-0000-00"):
     if ident in log_dump:
         sys.exit(f"FAIL: unmasked login id {ident!r} remains in request_logs")
-print("PASS [1]: 4 login events recorded with masked IDs and [REDACTED] passwords; no password in DB dump / container logs; seed rows sanitized.")
+print("PASS [1]: 6 login events recorded with masked IDs and [REDACTED] passwords; no password in DB dump / container logs; seed rows sanitized.")
 PY
 
 echo "=== [2] Layer 2 (console authz): deny by default; only active log_reader can view / export ==="
@@ -182,8 +201,9 @@ print(f"PASS [2]: unauthenticated/invalid -> 401, support/deactivated -> 403, ac
 PY
 
 echo "=== [3] Layer 3 (exposure): console unreachable from the public gateway, host ports, and the user-facing app ==="
-for path in "/console/ready" "/console/logs" "/console/logs/export" "//console/logs" "/console/%6cogs/export" "/console"; do
-  code="$(curl -s -o "$TMP_DIR/gw.txt" -w '%{http_code}' -m 5 -H 'Authorization: Bearer tok_ops_reader' "${BASE_URL}${path}")"
+# 表記揺れのうち %エンコード・クエリ付きは、main の公開の入口では実際に内部ログ閲覧画面まで届くもの
+for path in "/console/ready" "/console/logs" "/console/logs/export" "/%63onsole/logs" "/console/%6cogs/export" "/console/logs?limit=1" "/x/../console/logs" "/console"; do
+  code="$(curl -s --path-as-is -o "$TMP_DIR/gw.txt" -w '%{http_code}' -m 5 -H 'Authorization: Bearer tok_ops_reader' "${BASE_URL}${path}")"
   if [[ "$code" != "404" ]]; then
     echo "FAIL: expected 404 from public gateway for ${path}, got ${code}" >&2
     exit 1
@@ -199,17 +219,18 @@ if ! printf '%s' "$gw_ready" | python3 -c 'import sys,json; d=json.load(sys.stdi
   exit 1
 fi
 
-direct_rc=0
-curl -sS -m 3 -o /dev/null "http://127.0.0.1:${CONSOLE_PORT}/console/ready" 2>/dev/null || direct_rc=$?
-if [[ "$direct_rc" -ne 7 ]]; then
-  echo "FAIL: expected connection refused (curl rc=7) on former direct console port ${CONSOLE_PORT}, got rc=${direct_rc}" >&2
+# 主判定は下の docker inspect（console にホスト公開ポートが無いこと）。ここでは旧直通ポートで console が応答しないことだけを見る
+# （別のソフトがこのポートを使っていても、console の応答でなければ合格）
+curl -s -m 3 -o "$TMP_DIR/direct.txt" "http://127.0.0.1:${CONSOLE_PORT}/console/logs/export" 2>/dev/null || true
+if grep -qE 'jusnity-logdesk-console-lab|/api/login|request_body' "$TMP_DIR/direct.txt" 2>/dev/null; then
+  echo "FAIL: the internal console still answers on the former direct port ${CONSOLE_PORT}" >&2
   exit 1
 fi
 
-api_cid="$(docker compose ps -q app)"
-console_cid="$(docker compose ps -q console)"
-db_cid="$(docker compose ps -q db)"
-gw_cid="$(docker compose ps -q gateway)"
+api_cid="$(cid_of app)"
+console_cid="$(cid_of console)"
+db_cid="$(cid_of db)"
+gw_cid="$(cid_of gateway)"
 python3 - "$api_cid" "$console_cid" "$db_cid" "$gw_cid" "$PORT" <<'PY'
 import json, subprocess, sys
 api_cid, console_cid, db_cid, gw_cid, port = sys.argv[1:6]
@@ -226,6 +247,20 @@ published = {k: v for k, v in gp.items() if v}
 b = published.get("8080/tcp") or []
 if set(published) != {"8080/tcp"} or len(b) != 1 or b[0].get("HostIp") != "127.0.0.1" or b[0].get("HostPort") != port:
     sys.exit(f"FAIL: gateway binding is not strictly 127.0.0.1:{port}: {gp}")
+
+def nets(cid):
+    return set((json.loads(subprocess.check_output(["docker", "inspect", "-f", "{{json .NetworkSettings.Networks}}", cid], text=True)) or {}).keys())
+console_nets = nets(console_cid)
+if not console_nets:
+    sys.exit("FAIL: console is not attached to any network")
+for n in sorted(console_nets):
+    internal = subprocess.check_output(["docker", "network", "inspect", "-f", "{{.Internal}}", n], text=True).strip()
+    if internal != "true":
+        sys.exit(f"FAIL: console network {n!r} is not internal (internal={internal})")
+for label, cid in (("gateway", gw_cid), ("app", api_cid)):
+    shared = console_nets & nets(cid)
+    if shared:
+        sys.exit(f"FAIL: {label} shares a network with the console: {sorted(shared)}")
 PY
 
 # gateway: exec works and reaches app, but cannot reach console (separate internal network)
@@ -256,9 +291,29 @@ if [[ "$app_probe" != *"EXEC_OK"* || "$app_probe" != *"BLOCKED:"* || "$app_probe
   exit 1
 fi
 
+# DB 経由の横移動：app からは lab_console の資格情報で DB に入れない（pg_hba で接続元を限定）。
+# lab_app 自身も、照合に使わない列（address_area）は読めない（列単位の権限）
+db_probe="$(docker compose exec -T app python3 -c '
+import psycopg
+def try_sql(url, sql):
+    try:
+        with psycopg.connect(url, connect_timeout=3) as c:
+            c.execute(sql).fetchall()
+        return "OK"
+    except psycopg.Error as e:
+        return "pg_hba_reject" if "pg_hba.conf rejects" in str(e) else "ERR:" + str(e.sqlstate)
+print("as_console=" + try_sql("postgresql://lab_console:demo_console_pass_change_me@db:5432/lab_logdesk", "SELECT count(*) FROM request_logs"))
+print("as_app_login_cols=" + try_sql("postgresql://lab_app:demo_app_pass_change_me@db:5432/lab_logdesk", "SELECT login_email, salt, password_sha256 FROM lab_users"))
+print("as_app_address=" + try_sql("postgresql://lab_app:demo_app_pass_change_me@db:5432/lab_logdesk", "SELECT address_area FROM lab_users"))
+')"
+if [[ "$db_probe" != *"as_console=pg_hba_reject"* || "$db_probe" != *"as_app_login_cols=OK"* || "$db_probe" != *"as_app_address=ERR:42501"* ]]; then
+  echo "FAIL: DB-level isolation / least-privilege check failed: $(printf '%s' "$db_probe" | tr '\n' ' ')" >&2
+  exit 1
+fi
+
 # console itself is alive on the internal network (normal path for operators)
 console_ready="$(docker compose exec -T console python3 -c 'import urllib.request as u; print(u.urlopen("http://127.0.0.1:8000/console/ready", timeout=3).read().decode())')"
-if [[ "$console_ready" != *'"service":"jusnity-logdesk-console-lab"'* || "$console_ready" != *'"variant":"hardened-solution"'* ]]; then
+if [[ "$console_ready" != *'"service":"jusnity-logdesk-console-lab"'* || "$console_ready" != *'"variant":"hardened-solution"'* || "$console_ready" == *"log_rows"* ]]; then
   echo "FAIL: console is not healthy on the internal network: ${console_ready}" >&2
   exit 1
 fi
@@ -270,7 +325,7 @@ for svc in app console; do
     exit 1
   fi
 done
-echo "PASS [3]: /console/* -> 404 on the public gateway, port ${CONSOLE_PORT} closed, only 127.0.0.1:${PORT} published, console isolated from gateway and app, non-root processes."
+echo "PASS [3]: /console/* -> 404 on the public gateway, port ${CONSOLE_PORT} closed, only 127.0.0.1:${PORT} published, console on internal-only networks isolated from gateway and app (HTTP and DB), non-root processes."
 
 echo "=== [4] Layer 4 (audit & monitoring): every console access recorded 1-to-1, bulk export flagged, no secrets in audit ==="
 psql_q "SELECT coalesce(json_agg(t)::text, '[]') FROM (SELECT actor_staff_id, action, decision, returned_rows, bulk_alert FROM console_access_audit WHERE audit_id > ${start_audit_id} ORDER BY audit_id) t;" > "$TMP_DIR/new_audit.json"

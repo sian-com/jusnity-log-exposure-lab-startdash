@@ -3,7 +3,7 @@
 運用担当者がアプリのリクエストログ（request_logs）を確認・一括出力するための社内向け画面。
 修正版：
   - 既定で拒否し、console_staff のトークン・役割（log_reader）・有効フラグを確認してから応答する。
-  - 許可・拒否のすべてを console_access_audit に記録し、一定件数以上の取り出しには bulk_alert を立てる。
+  - ログの閲覧・一括出力へのアクセスは、許可・拒否のすべてを console_access_audit に記録し、一定件数以上の取り出しには bulk_alert を立てる。
   - 公開の入口や利用者向けアプリからは届かない内部ネットワークに置く（docker-compose.yml）。
 """
 import hashlib
@@ -105,10 +105,10 @@ def authorize(conn: psycopg.Connection, authorization: Optional[str], action: st
 
 @app.get("/console/ready")
 def ready():
+    # 監視用の死活確認。認証なしで応答するため、ログの件数などの中身は返さない（操作記録の対象外）。
     with get_conn() as conn, conn.cursor() as cur:
-        cur.execute("SELECT count(*) AS cnt FROM request_logs")
-        cnt = cur.fetchone()["cnt"]
-    return {"status": "ok", "service": SERVICE_ID, "variant": VARIANT, "log_rows": cnt}
+        cur.execute("SELECT 1")
+    return {"status": "ok", "service": SERVICE_ID, "variant": VARIANT}
 
 
 @app.get("/console/logs")

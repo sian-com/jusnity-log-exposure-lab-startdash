@@ -73,12 +73,13 @@ CREATE TABLE console_access_audit (
     bulk_alert     BOOLEAN NOT NULL DEFAULT FALSE
 );
 
--- アプリ：利用者の照合とリクエストログの書き込みだけ
-GRANT SELECT ON lab_users TO lab_app;
+-- アプリ：利用者の照合とリクエストログの書き込みだけ（照合に使わない住所などの列は読めない）
+GRANT SELECT (user_id, display_name, login_email, login_phone, salt, password_sha256) ON lab_users TO lab_app;
 GRANT INSERT ON request_logs TO lab_app;
 GRANT USAGE ON SEQUENCE request_logs_log_id_seq TO lab_app;
 
 -- 内部ログ閲覧画面：ログと担当者の参照、操作記録の追加だけ
+-- 操作記録の UPDATE / DELETE は与えない（追記のみ。この権限は main と同じ）。
 GRANT SELECT ON request_logs TO lab_console;
 GRANT SELECT ON console_staff TO lab_console;
 GRANT INSERT ON console_access_audit TO lab_console;
